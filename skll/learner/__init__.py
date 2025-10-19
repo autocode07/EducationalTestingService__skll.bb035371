@@ -1947,6 +1947,7 @@ class RescaledRANSACRegressor(RANSACRegressor):
 
 
 @rescaled
+@rescaled
 class RescaledRidge(Ridge):
     pass
 
