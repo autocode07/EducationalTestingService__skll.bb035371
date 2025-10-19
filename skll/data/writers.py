@@ -670,19 +670,8 @@ class LibSVMWriter(Writer):
                            '|': '\u2223'}
 
     def __init__(self, path, feature_set, **kwargs):
-        self.label_map = kwargs.pop('label_map', None)
-        super(LibSVMWriter, self).__init__(path, feature_set, **kwargs)
-        if self.label_map is None:
-            self.label_map = {}
-            if feature_set.has_labels:
-                self.label_map = {label: num for num, label in
-                                  enumerate(sorted({label for label in
-                                                    feature_set.labels if
-                                                    not isinstance(label,
-                                                                   (int,
-                                                                    float))}))}
-            # Add fake item to vectorizer for None
-            self.label_map[None] = '00000'
+        """TODO: Implement this function"""
+        pass
 
     @staticmethod
     def _sanitize(name):

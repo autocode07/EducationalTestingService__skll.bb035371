@@ -403,55 +403,6 @@ class Learner(object):
         del self.__dict__
         self.__dict__ = Learner.from_file(learner_path).__dict__
 
-    def _convert_coef_array_to_feature_names(self,
-                                             coef,
-                                             feature_name_prefix=''):
-        """
-        A helper method used by `model_params` to convert the model
-        coefficients array into a dictionary with feature names as
-        keys and the coefficients as values.
-
-        Parameters
-        ----------
-        coef : np.array
-            A numpy array with the model coefficients
-        feature_name_prefix : str, optional
-            An optional string that should be prefixed to the feature
-            name, e.g. the name of the class for LogisticRegression
-            or the class pair for SVCs with linear kernels.
-
-        Returns
-        -------
-        res : dict
-            A dictionary of labeled weights
-        """
-        res = {}
-
-        # if we are doing feature hashing, then we need to make up
-        # the feature names
-        if isinstance(self.feat_vectorizer, FeatureHasher):
-            num_features = len(coef)
-            index_width_in_feature_name = int(floor(log10(num_features))) + 1
-            feature_names = []
-            for idx in range(num_features):
-                index_str = str(idx + 1).zfill(index_width_in_feature_name)
-                feature_names.append('hashed_feature_{}'.format(index_str))
-            feature_indices = range(num_features)
-            vocabulary = dict(zip(feature_names, feature_indices))
-
-        # otherwise we can just use the DictVectorizer vocabulary
-        # to get the feature names
-        else:
-            vocabulary = self.feat_vectorizer.vocabulary_
-
-        # create the final result dictionary with the prefixed
-        # feature names and the corresponding coefficient
-        for feat, idx in vocabulary.items():
-            if coef[idx]:
-                res['{}{}'.format(feature_name_prefix, feat)] = coef[idx]
-
-        return res
-
     @property
     def model_params(self):
         """
@@ -679,43 +630,6 @@ class Learner(object):
                                 "value ({}).  That may cause the learning "
                                 "algorithm to crash or perform "
                                 "poorly.".format(max_feat_abs))
-
-    def _create_label_dict(self, examples):
-        """
-        Creates a dictionary of labels for classification problems.
-
-        Parameters
-        ----------
-        examples : skll.FeatureSet
-            The examples to use for training.
-        """
-        # We don't need to do this for regression models, so return.
-        if self.model_type._estimator_type == 'regressor':
-            return
-
-        # extract list of unique labels if we are doing classification;
-        # note that the output of np.unique() is sorted
-        self.label_list = np.unique(examples.labels).tolist()
-
-        # for binary classification, if one label is specified as
-        # the positive class, re-sort the label list to make sure
-        # that it is last in the list; for multi-class classification
-        # raise a warning and set it back to None, since it does not
-        # make any sense anyway
-        if self.pos_label_str is not None:
-            if len(self.label_list) != 2:
-                self.logger.warning('Ignoring value of `pos_label_str` for '
-                                    'multi-class classification.')
-                self.pos_label_str = None
-            else:
-                self.label_list = sorted(self.label_list,
-                                         key=lambda x: (x == self.pos_label_str,
-                                                        x))
-
-        # Given a list of all labels in the dataset and a list of the
-        # unique labels in the set, convert the first list to an array of
-        # numbers.
-        self.label_dict = {label: i for i, label in enumerate(self.label_list)}
 
     def _train_setup(self, examples):
         """
@@ -1776,104 +1690,6 @@ class Learner(object):
                 grid_search_cv_results_dicts,
                 skll_fold_ids,
                 models)
-
-    def learning_curve(self,
-                       examples,
-                       metric,
-                       cv_folds=10,
-                       train_sizes=np.linspace(0.1, 1.0, 5)):
-        """
-        Generates learning curves for a given model on the training examples
-        via cross-validation. Adapted from the scikit-learn code for learning
-        curve generation (cf.``sklearn.model_selection.learning_curve``).
-
-        Parameters
-        ----------
-        examples : skll.FeatureSet
-            The ``FeatureSet`` instance to generate the learning curve on.
-        cv_folds : int, optional
-            The number of folds to use for cross-validation, or
-            a mapping from example IDs to folds.
-            Defaults to 10.
-        metric : str
-            The name of the metric function to use
-            when computing the train and test scores
-            for the learning curve.
-        train_sizes : list of float or int, optional
-            Relative or absolute numbers of training examples
-            that will be used to generate the learning curve.
-            If the type is float, it is regarded as a fraction
-            of the maximum size of the training set (that is
-            determined by the selected validation method),
-            i.e. it has to be within (0, 1]. Otherwise it
-            is interpreted as absolute sizes of the training
-            sets. Note that for classification the number of
-            samples usually have to be big enough to contain
-            at least one sample from each class.
-            Defaults to  ``np.linspace(0.1, 1.0, 5)``.
-
-        Returns
-        -------
-        train_scores : list of float
-            The scores for the training set.
-        test_scores : list of float
-            The scores on the test set.
-        num_examples : list of int
-            The numbers of training examples used to generate
-            the curve
-        """
-
-        # Seed the random number generator so that randomized algorithms are
-        # replicable.
-        random_state = np.random.RandomState(123456789)
-
-        # Call train setup before since we need to train
-        # the learner eventually
-        self._create_label_dict(examples)
-        self._train_setup(examples)
-
-        # Set up the cross-validation iterator with 20% of the data
-        # always reserved for testing
-        cv = ShuffleSplit(n_splits=cv_folds,
-                          test_size=0.2,
-                          random_state=random_state)
-        cv_iter = list(cv.split(examples.features, examples.labels, None))
-        n_max_training_samples = len(cv_iter[0][0])
-
-        # Get the _translate_train_sizes() function from scikit-learn
-        # since we need it to get the right list of sizes after cross-validation
-        _module = import_module('sklearn.model_selection._validation')
-        _translate_train_sizes = getattr(_module, '_translate_train_sizes')
-        train_sizes_abs = _translate_train_sizes(train_sizes,
-                                                 n_max_training_samples)
-        n_unique_ticks = train_sizes_abs.shape[0]
-
-        # Create an iterator over train/test featuresets based on the
-        # cross-validation index iterator
-        featureset_iter = (FeatureSet.split_by_ids(examples, train, test) for train, test in cv_iter)
-
-        # Limit the number of parallel jobs for this
-        # to be no higher than five or the number of cores
-        # for the machine, whichever is lower
-        n_jobs = min(cpu_count(), MAX_CONCURRENT_PROCESSES)
-
-        # Run jobs in parallel that train the model on each subset
-        # of the training data and compute train and test scores
-        parallel = joblib.Parallel(n_jobs=n_jobs, pre_dispatch=n_jobs)
-        out = parallel(joblib.delayed(train_and_score)(self,
-                                                       train_fs[:n_train_samples],
-                                                       test_fs,
-                                                       metric)
-                       for train_fs, test_fs in featureset_iter
-                       for n_train_samples in train_sizes_abs)
-
-        # Reshape the outputs
-        out = np.array(out)
-        n_cv_folds = out.shape[0] // n_unique_ticks
-        out = out.reshape(n_cv_folds, n_unique_ticks, 2)
-        out = np.asarray(out).transpose((2, 1, 0))
-
-        return list(out[0]), list(out[1]), list(train_sizes_abs)
 
 # Rescaled regressors
 @rescaled
